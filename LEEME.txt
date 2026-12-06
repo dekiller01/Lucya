@@ -1,0 +1,6 @@
+Lucya - paquete instalable (PWA)
+
+1. Sube TODOS estos archivos, juntos y en la misma carpeta, a un sitio con HTTPS
+   (por ejemplo GitHub Pages).
+2. Abre la direccion en Chrome del telefono: en el menu aparece "Instalar app".
+3. Para una APK, entra a pwabuilder.com, pega la direccion y elige el paquete de Android.
