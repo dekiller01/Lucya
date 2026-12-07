@@ -1,6 +1,11 @@
-Lucya - paquete instalable (PWA)
+Lucya - archivos (todos en la misma carpeta, sin subcarpetas)
 
-1. Sube TODOS estos archivos, juntos y en la misma carpeta, a un sitio con HTTPS
-   (por ejemplo GitHub Pages).
-2. Abre la direccion en Chrome del telefono: en el menu aparece "Instalar app".
-3. Para una APK, entra a pwabuilder.com, pega la direccion y elige el paquete de Android.
+index.html   pagina principal
+style.css    estilos
+story.js     textos y objetos del cuarto (historia)
+game.js      motor del juego
+retrato-*.png  retratos de los personajes
+manifest.webmanifest  datos de la app instalable
+sw.js        funcionamiento sin conexion (cambia VERSION al actualizar)
+
+Sube TODOS estos archivos juntos a GitHub Pages.
