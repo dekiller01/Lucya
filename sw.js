@@ -1,5 +1,5 @@
 /* Cambia VERSION cada vez que subas archivos nuevos: así los teléfonos descargan la versión actual. */
-const VERSION='lucya-v4';
+const VERSION='lucya-v5';
 const CORE=['./','./index.html','./style.css','./story.js','./game.js','./manifest.webmanifest','./icon-192.png','./icon-512.png','./retrato-lucya.png','./retrato-esther.png','./retrato-jonathan.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(VERSION).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==VERSION).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
