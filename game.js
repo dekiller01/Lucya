@@ -27,7 +27,7 @@ function sfx(f,d,type,v,slide){
     o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+d);
   }catch(e){}
 }
-$('snd').addEventListener('click',()=>{muted=!muted;$('snd').textContent='Sonido: '+(muted?'no':'sí');try{if(cry.on&&cry.master&&ac)cry.master.gain.setTargetAtTime(muted?0.0001:0.28,ac.currentTime,0.1);}catch(e){}});
+$('snd').addEventListener('click',()=>{muted=!muted;$('snd').textContent='Sonido: '+(muted?'no':'sí');try{if(cry.on&&cry.master&&ac)cry.master.gain.setTargetAtTime(muted?0.0001:0.5,ac.currentTime,0.1);}catch(e){}});
 $('skip').addEventListener('click',()=>{if(scene==='cine')endCine();});
 
 /* ---------- entrada ---------- */
@@ -830,54 +830,115 @@ function drawParts(dt){
 function getAc(){
   try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();return ac;}catch(e){return null;}
 }
-const cry={on:false,t:null,master:null,lp:null};
-function wail(){
+const WG=1,IG=0.25;
+const cry={on:false,tm:[],master:null,lp:null,w0:0,wd:0};
+/* Cadena de salida: filtro (muffled -> claro) + eco corto de cuarto de hospital */
+function cryChain(a,out){
+  const lp=a.createBiquadFilter();lp.type='lowpass';lp.frequency.value=900;
+  const master=a.createGain();master.gain.value=0.0001;
+  const conv=a.createConvolver();
+  const len=Math.floor(a.sampleRate*1.4),ib=a.createBuffer(2,len,a.sampleRate);
+  for(let c=0;c<2;c++){const d=ib.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2.6);}
+  conv.buffer=ib;
+  const wet=a.createGain();wet.gain.value=.35;
+  lp.connect(master);lp.connect(conv);conv.connect(wet);wet.connect(master);
+  master.connect(out);
+  return {lp,master};
+}
+/* Un llanto: fuente de voz con armónicos suaves, tono irregular, aire, y formantes que se abren y cierran */
+function buildWail(a,dest,n,dur,f0,soft){
+  const N=48,re=new Float32Array(N),im=new Float32Array(N);
+  for(let k=1;k<N;k++)im[k]=1/Math.pow(k,1.3);
+  const o=a.createOscillator();o.setPeriodicWave(a.createPeriodicWave(re,im));
+  const pk=f0*(soft?rnd(1.15,1.3):rnd(1.4,1.75));
+  o.frequency.setValueAtTime(f0*.92,n);
+  o.frequency.exponentialRampToValueAtTime(pk,n+dur*.2);
+  o.frequency.linearRampToValueAtTime(pk*rnd(.9,1.04),n+dur*.62);
+  o.frequency.exponentialRampToValueAtTime(f0*rnd(.68,.85),n+dur);
+  const v=a.createOscillator();v.frequency.value=rnd(5,7.5);
+  const vg=a.createGain();vg.gain.value=pk*.03;v.connect(vg);vg.connect(o.frequency);
+  const jl=Math.max(2,Math.floor(a.sampleRate*dur)),jb=a.createBuffer(1,jl,a.sampleRate),jd=jb.getChannelData(0);
+  let y=0;for(let i=0;i<jl;i++){y+=((Math.random()*2-1)-y)*.02;jd[i]=y;}
+  const js=a.createBufferSource();js.buffer=jb;
+  const jg=a.createGain();jg.gain.value=pk*.35;js.connect(jg);jg.connect(o.frequency);
+  const trem=a.createGain();trem.gain.value=1;
+  const tl=a.createOscillator();tl.frequency.value=rnd(22,30);
+  const tg=a.createGain();tg.gain.value=.14;tl.connect(tg);tg.connect(trem.gain);
+  o.connect(trem);
+  const nb=a.createBuffer(1,Math.max(2,Math.floor(a.sampleRate*dur)),a.sampleRate),nd=nb.getChannelData(0);
+  for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
+  const ns=a.createBufferSource();ns.buffer=nb;
+  const ng=a.createGain();ng.gain.value=.22;ns.connect(ng);
+  const sum=a.createGain();sum.gain.value=soft?.55:1;
+  const FM=[[760,1150,820,5,1],[1750,2350,1900,7,.55],[3100,3300,3000,9,.28]];
+  for(const f of FM){
+    const bp=a.createBiquadFilter();bp.type='bandpass';bp.Q.value=f[3];
+    bp.frequency.setValueAtTime(f[0],n);
+    bp.frequency.linearRampToValueAtTime(f[1],n+dur*.3);
+    bp.frequency.linearRampToValueAtTime(f[2],n+dur);
+    const gg=a.createGain();gg.gain.value=f[4]*WG;
+    trem.connect(bp);ng.connect(bp);bp.connect(gg);gg.connect(sum);
+  }
+  const amp=a.createGain();amp.gain.setValueAtTime(.0001,n);
+  amp.gain.exponentialRampToValueAtTime(1,n+.05);
+  amp.gain.setValueAtTime(1,n+dur*.7);
+  amp.gain.exponentialRampToValueAtTime(.0001,n+dur);
+  sum.connect(amp);amp.connect(dest);
+  const end=n+dur+.05;
+  for(const s of [o,v,tl,js,ns])s.start(n);
+  for(const s of [o,v,tl,js,ns])s.stop(end);
+}
+/* Respiración corta entre llantos */
+function buildInhale(a,dest,n,len){
+  const nl=Math.floor(a.sampleRate*len),nb=a.createBuffer(1,nl,a.sampleRate),d=nb.getChannelData(0);
+  for(let i=0;i<nl;i++)d[i]=Math.random()*2-1;
+  const s=a.createBufferSource();s.buffer=nb;
+  const bp=a.createBiquadFilter();bp.type='bandpass';bp.Q.value=.9;
+  bp.frequency.setValueAtTime(1500,n);bp.frequency.linearRampToValueAtTime(2800,n+len);
+  const g=a.createGain();
+  g.gain.setValueAtTime(.0001,n);g.gain.linearRampToValueAtTime(IG,n+len*.7);g.gain.exponentialRampToValueAtTime(.0001,n+len);
+  s.connect(bp);bp.connect(g);g.connect(dest);s.start(n);s.stop(n+len);
+}
+function wail(dur,soft){
   const a=ac;if(!a||!cry.on)return;
   try{
-    const n=a.currentTime+0.02,f0=rnd(360,420);
-    const o=a.createOscillator();o.type='sawtooth';
-    o.frequency.setValueAtTime(f0,n);
-    o.frequency.linearRampToValueAtTime(f0*1.55,n+0.28);
-    o.frequency.linearRampToValueAtTime(f0*1.3,n+0.7);
-    o.frequency.linearRampToValueAtTime(f0*0.8,n+0.98);
-    const lfo=a.createOscillator();lfo.frequency.value=6.5;
-    const lg=a.createGain();lg.gain.value=22;lfo.connect(lg);lg.connect(o.frequency);
-    const bp=a.createBiquadFilter();bp.type='bandpass';bp.frequency.value=1300;bp.Q.value=0.9;
-    const g=a.createGain();
-    g.gain.setValueAtTime(0.0001,n);
-    g.gain.exponentialRampToValueAtTime(0.9,n+0.07);
-    g.gain.setValueAtTime(0.8,n+0.65);
-    g.gain.exponentialRampToValueAtTime(0.0001,n+1.0);
-    o.connect(bp);bp.connect(g);g.connect(cry.lp);
-    o.start(n);lfo.start(n);o.stop(n+1.05);lfo.stop(n+1.05);
-    const nb=a.createBuffer(1,Math.floor(a.sampleRate*0.25),a.sampleRate),d=nb.getChannelData(0);
-    for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length);
-    const ns=a.createBufferSource();ns.buffer=nb;
-    const nf=a.createBiquadFilter();nf.type='bandpass';nf.frequency.value=2200;nf.Q.value=1;
-    const ng=a.createGain();ng.gain.value=0.12;
-    ns.connect(nf);nf.connect(ng);ng.connect(cry.lp);ns.start(n+1.05);
+    const n=a.currentTime+.02;
+    cry.w0=n;cry.wd=dur;
+    buildWail(a,cry.lp,n,dur,rnd(390,450)*(soft?1.1:1),soft);
   }catch(e){}
+}
+/* Cada llanto dura distinto, a veces con un hipo corto después; nunca el mismo ritmo */
+function nextCry(){
+  if(!cry.on)return;
+  const a=ac,dur=rnd(.8,1.3),hic=Math.random()<.4;
+  wail(dur,false);
+  try{buildInhale(a,cry.lp,a.currentTime+.02+dur+.03,.28);}catch(e){}
+  let total=dur+.36;
+  if(hic){
+    const hd=rnd(.3,.45);
+    cry.tm.push(setTimeout(()=>wail(hd,true),total*1000));
+    total+=hd+.12;
+  }
+  cry.tm.push(setTimeout(nextCry,(total+rnd(.1,.45))*1000));
 }
 function startCry(){
   const a=getAc();if(!a||cry.on)return;
   try{
-    cry.on=true;
-    cry.master=a.createGain();cry.master.gain.value=0.0001;
-    cry.lp=a.createBiquadFilter();cry.lp.type='lowpass';cry.lp.frequency.value=900;
-    cry.lp.connect(cry.master);cry.master.connect(a.destination);
-    cry.master.gain.setTargetAtTime(muted?0.0001:0.28,a.currentTime,0.15);
-    wail();cry.t=setInterval(wail,1500);
+    const ch=cryChain(a,a.destination);
+    cry.lp=ch.lp;cry.master=ch.master;cry.on=true;cry.tm=[];
+    cry.master.gain.setTargetAtTime(muted?0.0001:0.5,a.currentTime,0.15);
+    nextCry();
   }catch(e){cry.on=false;}
-}
-function cryVol(v){
-  if(cry.on&&cry.master&&ac)cry.master.gain.setTargetAtTime(muted?0.0001:v,ac.currentTime,0.25);
 }
 function stopCry(sec){
   if(!cry.on)return;
-  cry.on=false;clearInterval(cry.t);
+  cry.on=false;cry.tm.forEach(clearTimeout);cry.tm=[];
   const m=cry.master,s=sec||0.5;
   try{if(ac&&m)m.gain.setTargetAtTime(0.0001,ac.currentTime,s/3);}catch(e){}
-  setTimeout(()=>{try{m.disconnect();}catch(_){}},(s+1)*1000+300);
+  setTimeout(()=>{try{m.disconnect();}catch(_){}},(s+1.8)*1000);
+}
+function cryVol(v){
+  if(cry.on&&cry.master&&ac)cry.master.gain.setTargetAtTime(muted?0.0001:v,ac.currentTime,0.25);
 }
 
 /* ---------- cinemática del hospital ---------- */
@@ -914,7 +975,7 @@ function updateCine(dt){
     try{cry.lp.frequency.setTargetAtTime(f,ac.currentTime,.1);}catch(e){}
   }
   if(!C.said&&t>=19.5){
-    C.said=true;cryVol(.12);
+    C.said=true;cryVol(.2);
     say(CINE.lines,()=>{C.out=0;C.crying=false;stopCry(1.6);});
   }
   if(C.out!==null){
@@ -992,8 +1053,11 @@ function cineOutside(t){
 }
 function cineInside(t){
   const bob=Math.round(Math.sin(t*1.3));
-  const beat=C.crying?((t-C.cryT0)%1.5):9;
-  const open=C.crying&&beat<1?Math.sin(Math.PI*beat):0;
+  let open=0;
+  if(C.crying){
+    if(cry.on&&ac&&cry.wd){const tt=ac.currentTime-cry.w0;if(tt>=0&&tt<=cry.wd)open=Math.pow(Math.sin(Math.PI*tt/cry.wd),.6);}
+    else{const beat=(t-C.cryT0)%1.5;open=beat<1?Math.sin(Math.PI*beat):0;}
+  }
   // pared
   ctx.fillStyle='#233446';ctx.fillRect(0,0,W,H);
   ctx.fillStyle='#2a3d52';for(let y=0;y<100;y+=14)ctx.fillRect(0,y,W,1);
